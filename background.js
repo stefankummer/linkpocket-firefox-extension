@@ -10,7 +10,12 @@ const DEFAULT_SETTINGS = {
     contextMenuEnabled: true,
     quickSavePortfolioId: null,
     quickSaveFolderId: null,
+    openMode: 'popup',
 };
+
+// "Save to LinkPocket" menu entry, one id per opening mode (see setupContextMenus)
+const SAVE_MENU = 'saveToLinkPocket';
+const SAVE_MENU_PANEL = 'saveToLinkPocket:panel';
 
 /** Settings as the popup writes them, with the defaults filled in. */
 async function loadSettings() {
@@ -47,8 +52,11 @@ function setupContextMenus() {
 
             const enabled = !!apiKey;
 
+            // The id carries the opening mode: after the event page wakes up
+            // the click handler must know it synchronously (sidebarAction.open
+            // only works inside the user action, which does not survive an await).
             chrome.contextMenus.create({
-                id: 'saveToLinkPocket',
+                id: settings.openMode === 'panel' && panelSupported() ? SAVE_MENU_PANEL : SAVE_MENU,
                 title: t('contextMenuSave', settings.language),
                 contexts: ['page', 'link'],
                 enabled: enabled,
@@ -69,6 +77,50 @@ function setupContextMenus() {
 chrome.runtime.onInstalled.addListener(setupContextMenus);
 chrome.runtime.onStartup.addListener(setupContextMenus);
 
+// ─── Opening mode: popup or sidebar ─────────────────────────────────────────
+
+// Firefox has no sidePanel API: its equivalent is the sidebar (sidebar_action
+// in the manifest), exposed under `browser.*` only and absent on Android.
+const sidebar = globalThis.browser?.sidebarAction || null;
+
+function panelSupported() {
+    return !!(sidebar?.open && sidebar?.toggle);
+}
+
+/**
+ * The toolbar icon opens the popup or the sidebar, as chosen in the settings.
+ * Firefox has no "open the sidebar on click" behaviour: without a popup, the
+ * click reaches action.onClicked below, which toggles the sidebar. The popup
+ * setting outlives the event page; it is re-applied at every start.
+ */
+async function applyOpenMode() {
+    const { openMode } = await loadSettings();
+    const panel = openMode === 'panel' && panelSupported();
+    await chrome.action.setPopup({ popup: panel ? '' : 'popup.html' }).catch(() => {});
+}
+
+chrome.runtime.onInstalled.addListener(applyOpenMode);
+chrome.runtime.onStartup.addListener(applyOpenMode);
+
+// Only fires while the popup is disabled, i.e. in sidebar mode — for a click as
+// for the `_execute_action` shortcut. toggle() must run synchronously here.
+chrome.action.onClicked.addListener(() => {
+    sidebar?.toggle().catch(() => {});
+});
+
+/**
+ * Open the sidebar; resolves to false when refused. Only works inside a user
+ * action: call it before the handler's first await.
+ */
+function openSidePanel() {
+    try {
+        if (!panelSupported()) return Promise.resolve(false);
+        return sidebar.open().then(() => true, () => false);
+    } catch {
+        return Promise.resolve(false);
+    }
+}
+
 // Handle context menu clicks
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     const url = info.linkUrl || info.pageUrl || tab?.url;
@@ -78,7 +130,12 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     // the target page's own meta tags are the only honest source for that one.
     const title = info.linkUrl ? '' : tab?.title || '';
 
-    if (info.menuItemId === 'saveToLinkPocket') {
+    if (info.menuItemId === SAVE_MENU || info.menuItemId === SAVE_MENU_PANEL) {
+        // The sidebar opens first, while the click still counts as a user
+        // action, and claims the link as soon as it is stored below.
+        const panel = info.menuItemId === SAVE_MENU_PANEL;
+        const panelOpened = panel ? openSidePanel() : null;
+
         // Claimed by the popup on open (PENDING_LINK_TTL), which then opens on
         // the save form instead of the home screen.
         await chrome.storage.local.set({
@@ -88,7 +145,11 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
         });
 
         try {
-            await chrome.action.openPopup();
+            if (panel) {
+                if (!(await panelOpened)) throw new Error('Sidebar refused');
+            } else {
+                await chrome.action.openPopup();
+            }
         } catch {
             // Firefox only allows openPopup() from a user gesture and only from
             // 127 onwards: say so rather than leaving the click with no visible outcome.
@@ -356,4 +417,5 @@ chrome.storage.onChanged.addListener((changes, namespace) => {
     if ((namespace === 'local' && changes.apiKey) || (namespace === 'sync' && changes.settings)) {
         setupContextMenus();
     }
+    if (namespace === 'sync' && changes.settings) applyOpenMode();
 });

@@ -2,7 +2,7 @@
     "manifest_version": 3,
     "name": "__MSG_extensionName__",
     "description": "__MSG_extensionDescription__",
-    "version": "1.0.0",
+    "version": "1.2.0",
     "default_locale": "en",
     "browser_specific_settings": {
         "gecko": {
@@ -36,6 +36,17 @@
         },
         "default_title": "__MSG_extensionName__"
     },
+    "sidebar_action": {
+        "default_panel": "popup.html?mode=panel",
+        "default_title": "__MSG_extensionName__",
+        "default_icon": {
+            "16": "icons/icon16.png",
+            "32": "icons/icon32.png",
+            "48": "icons/icon48.png",
+            "128": "icons/icon128.png"
+        },
+        "open_at_install": false
+    },
     "permissions": [
         "storage",
         "activeTab",
@@ -43,9 +54,18 @@
         "notifications",
         "scripting"
     ],
-    "host_permissions": ["https://linkpocket.app/*"],
+    "host_permissions": [
+        "https://linkpocket.app/*"
+    ],
+    "optional_host_permissions": [
+        "https://*/*",
+        "http://*/*"
+    ],
     "background": {
-        "scripts": ["locales.js", "background.js"]
+        "scripts": [
+            "locales.js",
+            "background.js"
+        ]
     },
     "commands": {
         "_execute_action": {

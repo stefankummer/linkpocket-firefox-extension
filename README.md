@@ -11,7 +11,7 @@ voir « Différences avec l'extension Chrome » en fin de document.
 |---------|------|
 | `manifest.json` | Manifest V3 Gecko : `browser_specific_settings`, permissions, menu contextuel, raccourcis suggérés |
 | `background.js` | Script d'arrière-plan (event page) : menus contextuels, sauvegarde rapide, notifications |
-| `popup.html` / `popup.css` / `popup.js` | Interface du popup (400×600) |
+| `popup.html` / `popup.css` / `popup.js` | Interface du popup (400×600) et de la barre latérale (`popup.html?mode=panel`, pleine hauteur) |
 | `content.js` | Retour visuel injecté dans la page après une sauvegarde rapide |
 | `locales.js` | Traductions du popup **et** du script d'arrière-plan (en / fr / de) |
 | `_locales/` | Chaînes lues par Firefox (nom, description, menus) |
@@ -50,6 +50,42 @@ d'arrière-plan charge le même fichier (`background.scripts` le liste avant
 suivent la langue choisie — et non plus uniquement celle de l'interface du
 navigateur. `_locales/` ne sert plus qu'au `manifest.json` (nom, description,
 libellé de la commande).
+
+## Affichage : popup ou barre latérale
+
+Réglage **Ouvrir LinkPocket dans** (`settings.openMode`, `"popup"` par défaut ou
+`"panel"`) : ce qu'ouvre l'icône de la barre d'outils — et le raccourci
+`_execute_action`. Firefox n'a pas d'API `sidePanel` : l'équivalent est la
+**barre latérale** (`sidebar_action`), qui charge la même page que le popup
+avec `?mode=panel` (`open_at_install: false`, pour ne pas s'ouvrir d'elle-même
+à l'installation). `IS_SIDE_PANEL` pose la classe `side-panel` sur `<html>`, qui
+passe le `body` de 400×600 à 100 % × 100vh.
+
+- **Script d'arrière-plan** — Firefox ne sait pas ouvrir la barre latérale au
+  clic sur l'icône. `applyOpenMode()` (installation, démarrage, chaque écriture
+  de `settings`) vide donc le popup (`action.setPopup({ popup: '' })`) : le clic
+  arrive alors à `action.onClicked`, qui appelle `sidebarAction.toggle()` — un
+  clic ouvre, le suivant ferme, comme le panneau de Chrome.
+- **Bascule** — choisir la barre latérale depuis le popup l'ouvre aussitôt
+  (`sidebarAction.open()` n'est accepté que dans le gestionnaire d'une action
+  utilisateur, avant tout `await`) puis ferme le popup. En mode popup, un bouton
+  de l'en-tête ouvre la barre latérale ponctuellement.
+- **Menu contextuel « Sauvegarder »** — même contrainte de geste utilisateur :
+  l'identifiant de l'entrée porte le mode (`saveToLinkPocket` /
+  `saveToLinkPocket:panel`), reconstruit à chaque changement de réglage. La barre
+  latérale réclame le lien en attente dès qu'il est écrit (`storage.onChanged`).
+- **Elle reste ouverte** — ouvrir un lien ou enregistrer ne la ferme pas (retour
+  à l'Accueil après une sauvegarde). Elle suit l'onglet actif
+  (`tabs.onActivated` / `onUpdated`), sauf si le formulaire est en cours de
+  saisie ou qu'un lien du menu contextuel est en attente.
+- **Accès aux pages** — `activeTab` ne vaut que pour l'onglet du clic : la barre
+  latérale demande une fois les hôtes optionnels `https://*/*` et `http://*/*`
+  (`optional_host_permissions`, Firefox 128+) via la carte « Autoriser l'accès à
+  cette page ».
+- **Android** — Firefox pour Android n'a pas de barre latérale
+  (`browser.sidebarAction` absent) : le réglage y est masqué et tout reste en
+  popup. La barre latérale reste aussi accessible par le menu Affichage →
+  Barre latérale de Firefox, quel que soit le réglage.
 
 ## Onglets
 
@@ -235,6 +271,7 @@ Le code applicatif (popup, formulaire, bibliothèque, palette) est identique. Le
 | `action.openPopup()` | disponible, refusé par certaines versions hors clic barre d'outils | disponible depuis Firefox 127, uniquement sur geste utilisateur ; l'échec retombe sur une notification |
 | Pages exclues | `chrome://` | `about:`, `moz-extension://` — le filtre est un `^https?:` positif, donc identique dans les deux |
 | Permissions hôtes | accordées à l'installation | présentées à l'installation, révocables par l'utilisateur dans `about:addons` |
+| Panneau latéral | `side_panel` + `sidePanel.setPanelBehavior()` | `sidebar_action` + popup vidé et `action.onClicked` → `sidebarAction.toggle()` ; pas de barre latérale sur Android |
 
 S'ajoute `gecko.data_collection_permissions`, que Chrome n'a pas : AMO y lit ce
 que l'extension collecte (`authenticationInfo`, `bookmarksInfo`,
